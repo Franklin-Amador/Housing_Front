@@ -1,0 +1,319 @@
+---
+import { getProximityLabel } from '../utils/housing.js';
+---
+
+<div class="min-h-screen bg-gradient-to-br from-slate-900 via-primary to-secondary py-8 px-4 sm:px-6 lg:px-8">
+  <div class="max-w-4xl mx-auto">
+    <!-- Header -->
+    <div class="text-center mb-8">
+      <h1 class="text-4xl sm:text-5xl font-bold text-white mb-2">📈 Predicción en Lote</h1>
+      <p class="text-white/80 text-lg">Carga múltiples viviendas para procesarlas masivamente</p>
+    </div>
+
+    <!-- Formulario -->
+    <div class="card shadow-2xl mb-6">
+      <form id="batchForm" class="space-y-4">
+        <h2 class="text-2xl font-bold text-gray-900 mb-6">Cargar Datos</h2>
+
+        <!-- File Input -->
+        <div>
+          <label for="csvInput" class="form-label">Selecciona un archivo</label>
+          <div class="relative border-2 border-dashed border-primary rounded-lg p-8 text-center hover:bg-blue-50 transition cursor-pointer group">
+            <input
+              type="file"
+              id="csvInput"
+              accept=".csv,.json"
+              class="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+            />
+            <div class="group-hover:scale-105 transition">
+              <div class="text-4xl mb-2">📁</div>
+              <p class="text-gray-700 font-semibold">Arrastra un archivo aquí o haz clic</p>
+              <p class="text-gray-500 text-sm mt-1">CSV o JSON soportados</p>
+            </div>
+          </div>
+          <p class="text-xs text-gray-500 mt-2">
+            Columnas requeridas: longitude, latitude, housing_median_age, total_rooms, total_bedrooms, population, households, median_income, ocean_proximity
+          </p>
+        </div>
+
+        <!-- Divider -->
+        <div class="relative">
+          <div class="absolute inset-0 flex items-center">
+            <div class="w-full border-t border-gray-200"></div>
+          </div>
+          <div class="relative flex justify-center text-sm">
+            <span class="px-2 bg-white text-gray-500">O pega datos JSON</span>
+          </div>
+        </div>
+
+        <!-- Textarea -->
+        <div>
+          <label for="pasteData" class="form-label">Datos en formato JSON</label>
+          <textarea
+            id="pasteData"
+            placeholder='[{"longitude": -122.23, "latitude": 37.88, "housing_median_age": 41, ...}, ...]'
+            rows="6"
+            class="form-input font-mono text-sm bg-gray-50"
+          ></textarea>
+          <p class="text-xs text-gray-500 mt-1">Paste un array JSON con los registros</p>
+        </div>
+
+        <!-- Botón Submit -->
+        <button type="submit" class="btn-primary w-full text-lg py-3 mt-6">
+          🚀 Procesar Lote
+        </button>
+
+        <!-- Error Message -->
+        <div id="batchError" class="hidden bg-red-50 border-l-4 border-red-500 p-4 rounded text-red-700 text-sm max-h-48 overflow-y-auto">
+          <!-- Error text aquí -->
+        </div>
+      </form>
+    </div>
+
+    <!-- Resultados -->
+    <div id="batchResults" class="hidden">
+      <!-- Header -->
+      <div class="card-gradient mb-6">
+        <div class="flex justify-between items-center mb-4">
+          <h3 class="text-3xl font-bold">✨ Resultados</h3>
+          <span id="resultCount" class="bg-white/20 backdrop-blur px-4 py-2 rounded-full text-lg font-bold">
+            0 resultados
+          </span>
+        </div>
+        <p class="text-white/80">Aquí están las predicciones de precios para tus viviendas</p>
+      </div>
+
+      <!-- Tabla de Resultados -->
+      <div class="card shadow-2xl overflow-x-auto">
+        <div id="resultsTable" class="overflow-x-auto">
+          <!-- Tabla se renderizará aquí -->
+        </div>
+      </div>
+
+      <!-- Download Button -->
+      <div class="mt-6 flex gap-3">
+        <button id="downloadBtn" class="btn-primary flex-1 py-3">
+          📥 Descargar CSV
+        </button>
+        <button id="resetBtn" class="btn-secondary flex-1 py-3">
+          🔄 Procesar Otro
+        </button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+  import { housingAPI } from '../services/api.js';
+  import { validateFeatures, formatPrice, OCEAN_PROXIMITY_LABELS } from '../utils/housing.js';
+
+  // Exponer la función al window para usarla en el renderizado de la tabla
+  window.getProximityLabel = (value) => {
+    return OCEAN_PROXIMITY_LABELS[value] || value;
+  };
+
+  const form = document.getElementById('batchForm');
+  const fileInput = document.getElementById('csvInput');
+  const pasteData = document.getElementById('pasteData');
+  const errorDiv = document.getElementById('batchError');
+  const resultsContainer = document.getElementById('batchResults');
+  const submitBtn = form?.querySelector('button[type="submit"]');
+  const resetBtn = document.getElementById('resetBtn');
+
+  // Parse CSV
+  function parseCSV(text) {
+    const lines = text.trim().split('\n');
+    if (lines.length < 2) throw new Error('CSV debe tener al menos un encabezado y una fila de datos');
+
+    const headers = lines[0].split(',').map(h => h.trim());
+    const data = [];
+
+    for (let i = 1; i < lines.length; i++) {
+      const values = lines[i].split(',').map(v => v.trim());
+      const obj = {};
+      headers.forEach((header, index) => {
+        const value = values[index];
+        obj[header] = isNaN(value) ? value : parseFloat(value);
+      });
+      data.push(obj);
+    }
+
+    return data;
+  }
+
+  // Parse JSON
+  function parseJSON(text) {
+    const data = JSON.parse(text);
+    if (!Array.isArray(data)) throw new Error('JSON debe ser un array de objetos');
+    return data;
+  }
+
+  // Get data from file or textarea
+  async function getInstancesData() {
+    if (fileInput.files.length > 0) {
+      const file = fileInput.files[0];
+      const text = await file.text();
+      
+      if (file.name.endsWith('.csv')) {
+        return parseCSV(text);
+      } else {
+        return parseJSON(text);
+      }
+    } else if (pasteData.value.trim()) {
+      return parseJSON(pasteData.value);
+    } else {
+      throw new Error('Proporciona un archivo o datos en JSON');
+    }
+  }
+
+  // Render results table
+  function renderResults(instances, predictions) {
+    const table = document.createElement('table');
+    table.className = 'w-full text-sm';
+    
+    const thead = document.createElement('thead');
+    thead.className = 'bg-gray-50 border-b border-gray-200';
+    const headerRow = document.createElement('tr');
+    headerRow.innerHTML = `
+      <th class="px-4 py-3 text-left font-semibold text-gray-700">#</th>
+      <th class="px-4 py-3 text-left font-semibold text-gray-700">Latitud</th>
+      <th class="px-4 py-3 text-left font-semibold text-gray-700">Longitud</th>
+      <th class="px-4 py-3 text-left font-semibold text-gray-700">Edad</th>
+      <th class="px-4 py-3 text-left font-semibold text-gray-700">Ubicación</th>
+      <th class="px-4 py-3 text-right font-semibold text-gray-700">Precio</th>
+    `;
+    thead.appendChild(headerRow);
+    table.appendChild(thead);
+
+    const tbody = document.createElement('tbody');
+    instances.forEach((instance, index) => {
+      const row = document.createElement('tr');
+      row.className = 'border-b border-gray-100 hover:bg-blue-50 transition';
+      row.innerHTML = `
+        <td class="px-4 py-3 text-gray-600">${index + 1}</td>
+        <td class="px-4 py-3 text-gray-600">${instance.latitude.toFixed(2)}</td>
+        <td class="px-4 py-3 text-gray-600">${instance.longitude.toFixed(2)}</td>
+        <td class="px-4 py-3 text-gray-600">${Math.round(instance.housing_median_age)} años</td>
+        <td class="px-4 py-3 text-gray-600">${window.getProximityLabel(instance.ocean_proximity) || 'N/A'}</td>
+        <td class="px-4 py-3 text-right font-semibold text-primary">${formatPrice(predictions[index])}</td>
+      `;
+      tbody.appendChild(row);
+    });
+    table.appendChild(tbody);
+
+    return table;
+  }
+
+  form?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    errorDiv.classList.add('hidden');
+    submitBtn.disabled = true;
+    submitBtn.textContent = '⏳ Procesando...';
+
+    try {
+      const instances = await getInstancesData();
+      
+      if (instances.length === 0) {
+        throw new Error('No hay datos para procesar');
+      }
+
+      if (instances.length > 1000) {
+        throw new Error('Máximo 1000 registros por lote');
+      }
+
+      // Validar instancias
+      const validationErrors = [];
+      instances.forEach((instance, index) => {
+        const errors = validateFeatures(instance);
+        if (errors.length > 0) {
+          validationErrors.push(`Fila ${index + 1}: ${errors[0]}`);
+        }
+      });
+
+      if (validationErrors.length > 0) {
+        throw new Error(validationErrors.slice(0, 5).join('\n') + (validationErrors.length > 5 ? `\n... y ${validationErrors.length - 5} errores más` : ''));
+      }
+
+      // Hacer predicción
+      const result = await housingAPI.batchPredict(instances);
+      
+      // Renderizar resultados
+      const table = renderResults(instances, result.predictions);
+      const resultsTable = document.getElementById('resultsTable');
+      resultsTable.innerHTML = '';
+      resultsTable.appendChild(table);
+
+      document.getElementById('resultCount').textContent = `${result.count} resultados`;
+      resultsContainer.classList.remove('hidden');
+      resultsContainer.scrollIntoView({ behavior: 'smooth' });
+
+      // Setup download
+      document.getElementById('downloadBtn').onclick = () => {
+        downloadResults(instances, result.predictions);
+      };
+
+    } catch (error) {
+      errorDiv.textContent = error.message;
+      errorDiv.classList.remove('hidden');
+      resultsContainer.classList.add('hidden');
+    } finally {
+      submitBtn.disabled = false;
+      submitBtn.textContent = '🚀 Procesar Lote';
+    }
+  });
+
+  resetBtn?.addEventListener('click', () => {
+    form.reset();
+    pasteData.value = '';
+    fileInput.value = '';
+    resultsContainer.classList.add('hidden');
+    errorDiv.classList.add('hidden');
+  });
+
+  function downloadResults(instances, predictions) {
+    const csv = ['#,Latitud,Longitud,Edad,Ubicación,Precio Predicho'];
+    instances.forEach((instance, index) => {
+      csv.push(`${index + 1},${instance.latitude},${instance.longitude},${instance.housing_median_age},${instance.ocean_proximity || 'N/A'},${predictions[index]}`);
+    });
+
+    const blob = new Blob([csv.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const link = document.createElement('a');
+    const url = URL.createObjectURL(blob);
+    link.setAttribute('href', url);
+    link.setAttribute('download', `housing-predictions-${new Date().toISOString().split('T')[0]}.csv`);
+    link.style.visibility = 'hidden';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  }
+
+  // Drag and drop
+  const fileInputDiv = fileInput.parentElement;
+  ['dragenter', 'dragover', 'dragleave', 'drop'].forEach(eventName => {
+    fileInputDiv.addEventListener(eventName, preventDefaults, false);
+  });
+
+  function preventDefaults(e) {
+    e.preventDefault();
+    e.stopPropagation();
+  }
+
+  ['dragenter', 'dragover'].forEach(eventName => {
+    fileInputDiv.addEventListener(eventName, () => {
+      fileInputDiv.classList.add('bg-blue-100', 'border-blue-500');
+    });
+  });
+
+  ['dragleave', 'drop'].forEach(eventName => {
+    fileInputDiv.addEventListener(eventName, () => {
+      fileInputDiv.classList.remove('bg-blue-100', 'border-blue-500');
+    });
+  });
+
+  fileInputDiv.addEventListener('drop', (e) => {
+    const dt = e.dataTransfer;
+    const files = dt.files;
+    fileInput.files = files;
+  });
+</script>

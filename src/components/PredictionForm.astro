@@ -1,0 +1,223 @@
+---
+import MapPicker from './MapPicker.astro';
+import { createDefaultFeatures, OCEAN_PROXIMITY_OPTIONS, getProximityLabel } from '../utils/housing.js';
+
+const defaultValues = createDefaultFeatures();
+---
+
+<div class="min-h-screen bg-gradient-to-br from-slate-900 via-primary to-secondary py-8 px-4 sm:px-6 lg:px-8">
+  <div class="max-w-4xl mx-auto">
+    <!-- Header -->
+    <div class="text-center mb-8">
+      <h1 class="text-4xl sm:text-5xl font-bold text-white mb-2">🏠 Predictor Individual</h1>
+      <p class="text-white/80 text-lg">Calcula el precio de una vivienda ingresando sus características</p>
+    </div>
+
+    <div class="grid lg:grid-cols-2 gap-6">
+      <!-- Mapa -->
+      <div class="card h-[600px] shadow-2xl">
+        <h2 class="text-2xl font-bold text-gray-900 mb-4">Ubicación</h2>
+        <div class="h-[520px]">
+          <MapPicker initialLat={defaultValues.latitude} initialLon={defaultValues.longitude} />
+        </div>
+      </div>
+
+      <!-- Formulario -->
+      <div class="card shadow-2xl">
+        <form id="predictionForm" class="space-y-4">
+          <h2 class="text-2xl font-bold text-gray-900 mb-6">Características</h2>
+    
+          <!-- Océano Proximidad -->
+          <div>
+            <label for="ocean_proximity" class="form-label">Proximidad al Océano</label>
+            <select id="ocean_proximity" name="ocean_proximity" class="form-input bg-white">
+              {OCEAN_PROXIMITY_OPTIONS.map((option) => (
+                <option value={option} selected={option === defaultValues.ocean_proximity}>
+                  {getProximityLabel(option)}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <!-- Edad Mediana -->
+          <div>
+            <label for="housing_median_age" class="form-label">Edad Mediana de Vivienda</label>
+            <input
+              type="number"
+              id="housing_median_age"
+              name="housing_median_age"
+              class="form-input"
+              min="1"
+              max="52"
+              value={defaultValues.housing_median_age}
+              required
+            />
+            <p class="text-xs text-gray-500 mt-1">1-52 años</p>
+          </div>
+
+          <!-- Total Habitaciones y Dormitorios -->
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label for="total_rooms" class="form-label">Total Habitaciones</label>
+              <input
+                type="number"
+                id="total_rooms"
+                name="total_rooms"
+                class="form-input"
+                min="1"
+                value={defaultValues.total_rooms}
+                required
+              />
+            </div>
+            <div>
+              <label for="total_bedrooms" class="form-label">Dormitorios</label>
+              <input
+                type="number"
+                id="total_bedrooms"
+                name="total_bedrooms"
+                class="form-input"
+                min="1"
+                value={defaultValues.total_bedrooms}
+                required
+              />
+            </div>
+          </div>
+
+          <!-- Población y Hogares -->
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label for="population" class="form-label">Población</label>
+              <input
+                type="number"
+                id="population"
+                name="population"
+                class="form-input"
+                min="1"
+                value={defaultValues.population}
+                required
+              />
+            </div>
+            <div>
+              <label for="households" class="form-label">Hogares</label>
+              <input
+                type="number"
+                id="households"
+                name="households"
+                class="form-input"
+                min="1"
+                value={defaultValues.households}
+                required
+              />
+            </div>
+          </div>
+
+          <!-- Ingreso Mediano -->
+          <div>
+            <label for="median_income" class="form-label">Ingreso Mediano</label>
+            <input
+              type="number"
+              id="median_income"
+              name="median_income"
+              class="form-input"
+              step="0.01"
+              min="0"
+              value={defaultValues.median_income}
+              required
+            />
+            <p class="text-xs text-gray-500 mt-1">En $10,000s (ej: 8.33 = $83,300)</p>
+          </div>
+
+          <!-- Botón Submit -->
+          <button type="submit" class="btn-primary w-full text-lg py-3 mt-6">
+            Predecir Precio
+          </button>
+
+          <!-- Error Message -->
+          <div id="errorMessage" class="hidden bg-red-50 border-l-4 border-red-500 p-4 rounded text-red-700 text-sm">
+            <!-- Error text aquí -->
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Resultado -->
+    <div id="resultContainer" class="hidden mt-6">
+      <div class="card bg-gradient-to-r from-primary to-secondary shadow-xl">
+        <div class="flex items-center justify-between gap-4">
+          <div class="flex-1">
+            <p class="text-white/80 text-sm mb-1">💰 Precio Estimado</p>
+            <p id="predictedPrice" class="text-3xl font-bold text-white">$0</p>
+          </div>
+          <div class="flex-1 text-right">
+            <p id="predictionMessage" class="text-sm text-white/90">-</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+  import { housingAPI } from '../services/api.js';
+  import { validateFeatures, formatPrice } from '../utils/housing.js';
+
+  const form = document.getElementById('predictionForm');
+  const resultContainer = document.getElementById('resultContainer');
+  const errorMessage = document.getElementById('errorMessage');
+  const submitBtn = form?.querySelector('button[type="submit"]');
+
+  // Escuchar cambios del mapa
+  window.addEventListener('coordinatesChanged', (event) => {
+    const { latitude, longitude } = event.detail;
+    // Los valores se actualizan automáticamente en el mapa
+    // Los usaremos en el submit
+  });
+
+  form?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+
+    const formData = new FormData(form);
+    const mapLat = parseFloat(document.getElementById('mapLatitude')?.value || formData.get('latitude'));
+    const mapLon = parseFloat(document.getElementById('mapLongitude')?.value || formData.get('longitude'));
+
+    const features = {
+      longitude: mapLon,
+      latitude: mapLat,
+      housing_median_age: parseFloat(formData.get('housing_median_age')),
+      total_rooms: parseFloat(formData.get('total_rooms')),
+      total_bedrooms: parseFloat(formData.get('total_bedrooms')),
+      population: parseFloat(formData.get('population')),
+      households: parseFloat(formData.get('households')),
+      median_income: parseFloat(formData.get('median_income')),
+      ocean_proximity: formData.get('ocean_proximity'),
+    };
+
+    // Validar
+    const errors = validateFeatures(features);
+    if (errors.length > 0) {
+      errorMessage.textContent = errors.join(' • ');
+      errorMessage.classList.remove('hidden');
+      return;
+    }
+
+    errorMessage.classList.add('hidden');
+    submitBtn.disabled = true;
+    submitBtn.textContent = '⏳ Procesando...';
+
+    try {
+      const result = await housingAPI.predict(features);
+      
+      document.getElementById('predictedPrice').textContent = formatPrice(result.predicted_price);
+      document.getElementById('predictionMessage').textContent = result.message || 'Predicción exitosa ✨';
+      resultContainer.classList.remove('hidden');
+      resultContainer.scrollIntoView({ behavior: 'smooth' });
+    } catch (error) {
+      errorMessage.textContent = `❌ ${error.message}`;
+      errorMessage.classList.remove('hidden');
+      resultContainer.classList.add('hidden');
+    } finally {
+      submitBtn.disabled = false;
+      submitBtn.textContent = 'Predecir Precio';
+    }
+  });
+</script>

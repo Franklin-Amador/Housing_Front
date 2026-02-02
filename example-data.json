@@ -1,0 +1,57 @@
+[
+  {
+    "longitude": -122.23,
+    "latitude": 37.88,
+    "housing_median_age": 41,
+    "total_rooms": 880,
+    "total_bedrooms": 129,
+    "population": 322,
+    "households": 126,
+    "median_income": 8.3252,
+    "ocean_proximity": "NEAR BAY"
+  },
+  {
+    "longitude": -118.24,
+    "latitude": 34.05,
+    "housing_median_age": 22,
+    "total_rooms": 2535,
+    "total_bedrooms": 305,
+    "population": 1310,
+    "households": 294,
+    "median_income": 2.5313,
+    "ocean_proximity": "<1H OCEAN"
+  },
+  {
+    "longitude": -117.80,
+    "latitude": 33.75,
+    "housing_median_age": 27,
+    "total_rooms": 1862,
+    "total_bedrooms": 236,
+    "population": 862,
+    "households": 199,
+    "median_income": 1.8981,
+    "ocean_proximity": "<1H OCEAN"
+  },
+  {
+    "longitude": -121.43,
+    "latitude": 40.58,
+    "housing_median_age": 52,
+    "total_rooms": 1084,
+    "total_bedrooms": 154,
+    "population": 635,
+    "households": 158,
+    "median_income": 1.9167,
+    "ocean_proximity": "INLAND"
+  },
+  {
+    "longitude": -119.80,
+    "latitude": 36.78,
+    "housing_median_age": 52,
+    "total_rooms": 2069,
+    "total_bedrooms": 157,
+    "population": 705,
+    "households": 129,
+    "median_income": 3.12,
+    "ocean_proximity": "INLAND"
+  }
+]

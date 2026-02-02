@@ -1,0 +1,128 @@
+---
+interface Props {
+  onCoordinatesChange?: (lat: number, lon: number) => void;
+  initialLat?: number;
+  initialLon?: number;
+}
+
+const { onCoordinatesChange, initialLat = 37.88, initialLon = -122.23 } = Astro.props;
+---
+
+<div class="w-full h-full flex flex-col">
+  <div id="map" class="w-full flex-1 rounded-lg overflow-hidden shadow-md relative z-0"></div>
+  
+  <div class="mt-4 p-4 bg-gray-50 rounded-lg">
+    <div class="grid grid-cols-2 gap-4">
+      <div>
+        <label class="form-label">Latitud</label>
+        <input 
+          type="number" 
+          id="mapLatitude" 
+          class="form-input text-center" 
+          step="0.01"
+          value={initialLat}
+          min="32.54"
+          max="41.95"
+          readonly
+        />
+      </div>
+      <div>
+        <label class="form-label">Longitud</label>
+        <input 
+          type="number" 
+          id="mapLongitude" 
+          class="form-input text-center" 
+          step="0.01"
+          value={initialLon}
+          min="-124.35"
+          max="-114.31"
+          readonly
+        />
+      </div>
+    </div>
+    <p class="text-xs text-gray-500 mt-3 text-center">
+      Haz clic en el mapa para seleccionar coordenadas
+    </p>
+  </div>
+</div>
+
+<style>
+  @import 'leaflet/dist/leaflet.css';
+</style>
+
+<script>
+  import L from 'leaflet';
+
+  // Inicializar mapa
+  const initialLat = parseFloat(document.getElementById('mapLatitude').value);
+  const initialLon = parseFloat(document.getElementById('mapLongitude').value);
+
+  const map = L.map('map').setView([initialLat, initialLon], 6);
+
+  // Layer OpenStreetMap
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    attribution: '© OpenStreetMap contributors',
+    maxZoom: 19,
+  }).addTo(map);
+
+  // Marcador inicial
+  let marker = L.marker([initialLat, initialLon], {
+    draggable: true,
+    title: 'Arrastra para cambiar ubicación',
+  }).addTo(map);
+
+  // Rango de California
+  const californiaBounds = L.latLngBounds(
+    L.latLng(32.54, -124.35),
+    L.latLng(41.95, -114.31)
+  );
+
+  // Función para actualizar coordenadas
+  function updateCoordinates(lat, lon) {
+    lat = Math.max(32.54, Math.min(41.95, lat));
+    lon = Math.max(-124.35, Math.min(-114.31, lon));
+
+    document.getElementById('mapLatitude').value = lat.toFixed(4);
+    document.getElementById('mapLongitude').value = lon.toFixed(4);
+
+    marker.setLatLng([lat, lon]);
+
+    // Disparar evento personalizado
+    window.dispatchEvent(
+      new CustomEvent('coordinatesChanged', {
+        detail: { latitude: lat, longitude: lon },
+      })
+    );
+  }
+
+  // Click en el mapa
+  map.on('click', (e) => {
+    const { lat, lng } = e.latlng;
+    updateCoordinates(lat, lng);
+  });
+
+  // Arrastrar marcador
+  marker.on('dragend', () => {
+    const { lat, lng } = marker.getLatLng();
+    updateCoordinates(lat, lng);
+  });
+
+  // Inputs de coordenadas
+  document.getElementById('mapLatitude').addEventListener('change', (e) => {
+    const lat = parseFloat(e.target.value);
+    const lon = parseFloat(document.getElementById('mapLongitude').value);
+    if (!isNaN(lat)) {
+      updateCoordinates(lat, lon);
+      map.setView([lat, lon], map.getZoom());
+    }
+  });
+
+  document.getElementById('mapLongitude').addEventListener('change', (e) => {
+    const lon = parseFloat(e.target.value);
+    const lat = parseFloat(document.getElementById('mapLatitude').value);
+    if (!isNaN(lon)) {
+      updateCoordinates(lat, lon);
+      map.setView([lat, lon], map.getZoom());
+    }
+  });
+</script>
