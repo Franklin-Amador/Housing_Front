@@ -1,5 +1,4 @@
 ---
-import MapPicker from './MapPicker.astro';
 import { createDefaultFeatures, OCEAN_PROXIMITY_OPTIONS, getProximityLabel } from '../utils/housing.js';
 
 const defaultValues = createDefaultFeatures();
@@ -14,11 +13,50 @@ const defaultValues = createDefaultFeatures();
     </div>
 
     <div class="grid lg:grid-cols-2 gap-6">
-      <!-- Mapa -->
-      <div class="card h-[600px] shadow-2xl">
+      <!-- Ubicación (sin mapa aún) -->
+      <div class="card shadow-2xl">
         <h2 class="text-2xl font-bold text-gray-900 mb-4">Ubicación</h2>
-        <div class="h-[520px]">
-          <MapPicker initialLat={defaultValues.latitude} initialLon={defaultValues.longitude} />
+        <div class="space-y-4">
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label for="latitude" class="form-label">Latitud</label>
+              <input 
+                type="number" 
+                id="latitude" 
+                name="latitude"
+                class="form-input text-center" 
+                step="0.01"
+                value={defaultValues.latitude}
+                min="32.54"
+                max="41.95"
+                required
+              />
+            </div>
+            <div>
+              <label for="longitude" class="form-label">Longitud</label>
+              <input 
+                type="number" 
+                id="longitude" 
+                name="longitude"
+                class="form-input text-center" 
+                step="0.01"
+                value={defaultValues.longitude}
+                min="-124.35"
+                max="-114.31"
+                required
+              />
+            </div>
+          </div>
+          <button 
+            type="button" 
+            id="toggleMapBtn" 
+            class="btn-secondary w-full py-2"
+          >
+            🗺️ Ver Mapa Interactivo
+          </button>
+          <div id="mapContainer" class="hidden h-[400px] rounded-lg overflow-hidden shadow-md">
+            <!-- Mapa cargará aquí solo cuando se necesite -->
+          </div>
         </div>
       </div>
 
@@ -143,14 +181,22 @@ const defaultValues = createDefaultFeatures();
     <!-- Resultado -->
     <div id="resultContainer" class="hidden mt-6">
       <div class="card bg-gradient-to-r from-primary to-secondary shadow-xl">
-        <div class="flex items-center justify-between gap-4">
-          <div class="flex-1">
-            <p class="text-white/80 text-sm mb-1">💰 Precio Estimado</p>
-            <p id="predictedPrice" class="text-3xl font-bold text-white">$0</p>
+        <div class="space-y-4">
+          <div>
+            <p class="text-white/80 text-sm mb-2">💰 Precio Estimado</p>
+            <p id="predictedPrice" class="text-4xl font-bold text-white mb-1">$0</p>
+            <div class="grid grid-cols-2 gap-4 mt-3 pt-3 border-t border-white/20">
+              <div>
+                <p class="text-white/70 text-xs">Mínimo</p>
+                <p id="priceMin" class="text-lg font-semibold text-green-200">$0</p>
+              </div>
+              <div>
+                <p class="text-white/70 text-xs">Máximo</p>
+                <p id="priceMax" class="text-lg font-semibold text-blue-200">$0</p>
+              </div>
+            </div>
           </div>
-          <div class="flex-1 text-right">
-            <p id="predictionMessage" class="text-sm text-white/90">-</p>
-          </div>
+          <p id="predictionMessage" class="text-sm text-white/90 italic">-</p>
         </div>
       </div>
     </div>
@@ -161,28 +207,141 @@ const defaultValues = createDefaultFeatures();
   import { housingAPI } from '../services/api.js';
   import { validateFeatures, formatPrice } from '../utils/housing.js';
 
+  // ===== CONSTANTES =====
+  const CALIFORNIA_BOUNDS = {
+    min: { lat: 32.54, lon: -124.35 },
+    max: { lat: 41.95, lon: -114.31 },
+  };
+  const MAP_CONFIG = {
+    minZoom: 5,
+    maxZoom: 18,
+    tileUrl: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
+    attribution: '© OpenStreetMap',
+  };
+  const MARKER_CONFIG = {
+    radius: 8,
+    fillColor: '#667eea',
+    color: '#764ba2',
+    weight: 2,
+    opacity: 0.8,
+    fillOpacity: 0.7,
+    draggable: true,
+  };
+
+  // ===== DOM REFERENCES =====
   const form = document.getElementById('predictionForm');
   const resultContainer = document.getElementById('resultContainer');
   const errorMessage = document.getElementById('errorMessage');
   const submitBtn = form?.querySelector('button[type="submit"]');
+  const toggleMapBtn = document.getElementById('toggleMapBtn');
+  const mapContainer = document.getElementById('mapContainer');
 
-  // Escuchar cambios del mapa
-  window.addEventListener('coordinatesChanged', (event) => {
-    const { latitude, longitude } = event.detail;
-    // Los valores se actualizan automáticamente en el mapa
-    // Los usaremos en el submit
-  });
+  // ===== STATE =====
+  let mapLoaded = false;
+  let mapInstance = null;
+  let markerInstance = null;
 
-  form?.addEventListener('submit', async (e) => {
-    e.preventDefault();
+  // ===== UTILITY FUNCTIONS =====
+  const getCoordinate = (inputId) => parseFloat(document.getElementById(inputId).value);
+  const setCoordinate = (inputId, value) => {
+    document.getElementById(inputId).value = value.toFixed(4);
+  };
+  const isValidCoordinate = (lat, lon) => {
+    return (
+      lat >= CALIFORNIA_BOUNDS.min.lat &&
+      lat <= CALIFORNIA_BOUNDS.max.lat &&
+      lon >= CALIFORNIA_BOUNDS.min.lon &&
+      lon <= CALIFORNIA_BOUNDS.max.lon
+    );
+  };
+  const updateMapButtonState = (loaded) => {
+    toggleMapBtn.textContent = loaded && !mapContainer.classList.contains('hidden')
+      ? '🗺️ Ocultar Mapa'
+      : '🗺️ Ver Mapa Interactivo';
+  };
+  const showError = (message) => {
+    errorMessage.textContent = message;
+    errorMessage.classList.remove('hidden');
+  };
+  const hideError = () => {
+    errorMessage.classList.add('hidden');
+  };
+  const showResults = () => {
+    resultContainer.classList.remove('hidden');
+    resultContainer.scrollIntoView({ behavior: 'smooth' });
+  };
+  const hideResults = () => {
+    resultContainer.classList.add('hidden');
+  };
+  const resizeMap = () => {
+    if (mapInstance) {
+      setTimeout(() => mapInstance.invalidateSize(), 100);
+    }
+  };
 
+  // ===== MAP INITIALIZATION =====
+  const initializeMap = async () => {
+    const mapDiv = document.createElement('div');
+    mapDiv.id = 'leaflet-map';
+    mapDiv.style.cssText = 'width: 100%; height: 100%;';
+    mapContainer.appendChild(mapDiv);
+
+    const L = (await import('leaflet')).default;
+    loadLeafletCSS();
+
+    const initialLat = getCoordinate('latitude');
+    const initialLon = getCoordinate('longitude');
+    const maxBounds = [[CALIFORNIA_BOUNDS.min.lat, CALIFORNIA_BOUNDS.min.lon], [CALIFORNIA_BOUNDS.max.lat, CALIFORNIA_BOUNDS.max.lon]];
+
+    mapInstance = L.map(mapDiv, {
+      maxBounds,
+      maxBoundsViscosity: 1.0,
+    }).fitBounds(maxBounds);
+
+    L.tileLayer(MAP_CONFIG.tileUrl, {
+      attribution: MAP_CONFIG.attribution,
+      maxZoom: MAP_CONFIG.maxZoom,
+      minZoom: MAP_CONFIG.minZoom,
+    }).addTo(mapInstance);
+
+    markerInstance = L.circleMarker([initialLat, initialLon], MARKER_CONFIG).addTo(mapInstance);
+
+    attachMapEventListeners();
+    resizeMap();
+  };
+
+  const loadLeafletCSS = () => {
+    if (!document.querySelector('link[href*="leaflet"]')) {
+      const link = document.createElement('link');
+      link.rel = 'stylesheet';
+      link.href = 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css';
+      document.head.appendChild(link);
+    }
+  };
+
+  const attachMapEventListeners = () => {
+    mapInstance.on('click', (e) => {
+      const { lat, lng } = e.latlng;
+      if (isValidCoordinate(lat, lng)) {
+        setCoordinate('latitude', lat);
+        setCoordinate('longitude', lng);
+        markerInstance.setLatLng([lat, lng]);
+      }
+    });
+
+    markerInstance.on('dragend', () => {
+      const { lat, lng } = markerInstance.getLatLng();
+      setCoordinate('latitude', lat);
+      setCoordinate('longitude', lng);
+    });
+  };
+
+  // ===== FORM SUBMISSION =====
+  const getFormFeatures = () => {
     const formData = new FormData(form);
-    const mapLat = parseFloat(document.getElementById('mapLatitude')?.value || formData.get('latitude'));
-    const mapLon = parseFloat(document.getElementById('mapLongitude')?.value || formData.get('longitude'));
-
-    const features = {
-      longitude: mapLon,
-      latitude: mapLat,
+    return {
+      longitude: getCoordinate('longitude'),
+      latitude: getCoordinate('latitude'),
       housing_median_age: parseFloat(formData.get('housing_median_age')),
       total_rooms: parseFloat(formData.get('total_rooms')),
       total_bedrooms: parseFloat(formData.get('total_bedrooms')),
@@ -191,30 +350,62 @@ const defaultValues = createDefaultFeatures();
       median_income: parseFloat(formData.get('median_income')),
       ocean_proximity: formData.get('ocean_proximity'),
     };
+  };
 
-    // Validar
+  const displayPredictionResult = (result) => {
+    document.getElementById('predictedPrice').textContent = formatPrice(result.predicted_price);
+    document.getElementById('priceMin').textContent = formatPrice(result.prediction_range?.min || 0);
+    document.getElementById('priceMax').textContent = formatPrice(result.prediction_range?.max || 0);
+    document.getElementById('predictionMessage').textContent = result.message || 'Predicción exitosa ✨';
+    showResults();
+  };
+
+  // ===== EVENT LISTENERS =====
+  toggleMapBtn?.addEventListener('click', async () => {
+    if (!mapLoaded) {
+      toggleMapBtn.disabled = true;
+      toggleMapBtn.textContent = '⏳ Cargando mapa...';
+      try {
+        await initializeMap();
+        mapLoaded = true;
+        mapContainer.classList.remove('hidden');
+        updateMapButtonState(true);
+      } catch (error) {
+        console.error('Map loading error:', error);
+        toggleMapBtn.textContent = '❌ Error cargando mapa';
+        mapContainer.innerHTML = '<p class="text-red-600 p-4">Error al cargar el mapa. Usa latitud/longitud manualmente.</p>';
+      } finally {
+        toggleMapBtn.disabled = false;
+      }
+    } else {
+      mapContainer.classList.toggle('hidden');
+      updateMapButtonState(true);
+      if (!mapContainer.classList.contains('hidden')) resizeMap();
+    }
+  });
+
+  form?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    hideError();
+
+    const features = getFormFeatures();
     const errors = validateFeatures(features);
+
     if (errors.length > 0) {
-      errorMessage.textContent = errors.join(' • ');
-      errorMessage.classList.remove('hidden');
+      showError(errors.join(' • '));
+      hideResults();
       return;
     }
 
-    errorMessage.classList.add('hidden');
     submitBtn.disabled = true;
     submitBtn.textContent = '⏳ Procesando...';
 
     try {
       const result = await housingAPI.predict(features);
-      
-      document.getElementById('predictedPrice').textContent = formatPrice(result.predicted_price);
-      document.getElementById('predictionMessage').textContent = result.message || 'Predicción exitosa ✨';
-      resultContainer.classList.remove('hidden');
-      resultContainer.scrollIntoView({ behavior: 'smooth' });
+      displayPredictionResult(result);
     } catch (error) {
-      errorMessage.textContent = `❌ ${error.message}`;
-      errorMessage.classList.remove('hidden');
-      resultContainer.classList.add('hidden');
+      showError(`❌ ${error.message}`);
+      hideResults();
     } finally {
       submitBtn.disabled = false;
       submitBtn.textContent = 'Predecir Precio';

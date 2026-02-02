@@ -107,11 +107,11 @@ import { getProximityLabel } from '../utils/housing.js';
   import { housingAPI } from '../services/api.js';
   import { validateFeatures, formatPrice, OCEAN_PROXIMITY_LABELS } from '../utils/housing.js';
 
-  // Exponer la función al window para usarla en el renderizado de la tabla
-  window.getProximityLabel = (value) => {
-    return OCEAN_PROXIMITY_LABELS[value] || value;
-  };
+  // ===== CONSTANTS =====
+  const MAX_RECORDS = 1000;
+  const MAX_ERROR_DISPLAY = 5;
 
+  // ===== DOM REFERENCES =====
   const form = document.getElementById('batchForm');
   const fileInput = document.getElementById('csvInput');
   const pasteData = document.getElementById('pasteData');
@@ -119,146 +119,182 @@ import { getProximityLabel } from '../utils/housing.js';
   const resultsContainer = document.getElementById('batchResults');
   const submitBtn = form?.querySelector('button[type="submit"]');
   const resetBtn = document.getElementById('resetBtn');
+  const fileInputDiv = fileInput.parentElement;
 
-  // Parse CSV
-  function parseCSV(text) {
+  // ===== STATE MANAGEMENT =====
+  window.getProximityLabel = (value) => OCEAN_PROXIMITY_LABELS[value] || value;
+
+  // ===== PARSING FUNCTIONS =====
+  const parseCSV = (text) => {
     const lines = text.trim().split('\n');
-    if (lines.length < 2) throw new Error('CSV debe tener al menos un encabezado y una fila de datos');
+    if (lines.length < 2) throw new Error('CSV debe tener al menos un encabezado y una fila');
 
     const headers = lines[0].split(',').map(h => h.trim());
     const data = [];
 
     for (let i = 1; i < lines.length; i++) {
       const values = lines[i].split(',').map(v => v.trim());
-      const obj = {};
-      headers.forEach((header, index) => {
-        const value = values[index];
-        obj[header] = isNaN(value) ? value : parseFloat(value);
-      });
-      data.push(obj);
+      if (values.some(v => v !== '')) {
+        const obj = {};
+        headers.forEach((header, index) => {
+          obj[header] = isNaN(values[index]) ? values[index] : parseFloat(values[index]);
+        });
+        data.push(obj);
+      }
     }
-
     return data;
-  }
+  };
 
-  // Parse JSON
-  function parseJSON(text) {
+  const parseJSON = (text) => {
     const data = JSON.parse(text);
     if (!Array.isArray(data)) throw new Error('JSON debe ser un array de objetos');
     return data;
-  }
+  };
 
-  // Get data from file or textarea
-  async function getInstancesData() {
+  // ===== DATA RETRIEVAL =====
+  const getInstancesData = async () => {
     if (fileInput.files.length > 0) {
       const file = fileInput.files[0];
       const text = await file.text();
-      
-      if (file.name.endsWith('.csv')) {
-        return parseCSV(text);
-      } else {
-        return parseJSON(text);
-      }
+      return file.name.endsWith('.csv') ? parseCSV(text) : parseJSON(text);
     } else if (pasteData.value.trim()) {
       return parseJSON(pasteData.value);
-    } else {
-      throw new Error('Proporciona un archivo o datos en JSON');
     }
-  }
+    throw new Error('Proporciona un archivo o datos en JSON');
+  };
 
-  // Render results table
-  function renderResults(instances, predictions) {
+  // ===== TABLE RENDERING =====
+  const createTableRow = (index, instance, prediction) => {
+    const row = document.createElement('tr');
+    row.className = 'border-b border-gray-100 hover:bg-blue-50 transition';
+    row.innerHTML = `
+      <td class="px-4 py-3 text-gray-600">${index + 1}</td>
+      <td class="px-4 py-3 text-gray-600">${instance.latitude.toFixed(2)}</td>
+      <td class="px-4 py-3 text-gray-600">${instance.longitude.toFixed(2)}</td>
+      <td class="px-4 py-3 text-gray-600">${Math.round(instance.housing_median_age)} años</td>
+      <td class="px-4 py-3 text-gray-600">${window.getProximityLabel(instance.ocean_proximity) || 'N/A'}</td>
+      <td class="px-4 py-3 text-right font-semibold text-primary">${formatPrice(prediction)}</td>
+    `;
+    return row;
+  };
+
+  const renderResults = (instances, predictions) => {
     const table = document.createElement('table');
     table.className = 'w-full text-sm';
-    
+
     const thead = document.createElement('thead');
     thead.className = 'bg-gray-50 border-b border-gray-200';
-    const headerRow = document.createElement('tr');
-    headerRow.innerHTML = `
-      <th class="px-4 py-3 text-left font-semibold text-gray-700">#</th>
-      <th class="px-4 py-3 text-left font-semibold text-gray-700">Latitud</th>
-      <th class="px-4 py-3 text-left font-semibold text-gray-700">Longitud</th>
-      <th class="px-4 py-3 text-left font-semibold text-gray-700">Edad</th>
-      <th class="px-4 py-3 text-left font-semibold text-gray-700">Ubicación</th>
-      <th class="px-4 py-3 text-right font-semibold text-gray-700">Precio</th>
+    thead.innerHTML = `
+      <tr>
+        <th class="px-4 py-3 text-left font-semibold text-gray-700">#</th>
+        <th class="px-4 py-3 text-left font-semibold text-gray-700">Latitud</th>
+        <th class="px-4 py-3 text-left font-semibold text-gray-700">Longitud</th>
+        <th class="px-4 py-3 text-left font-semibold text-gray-700">Edad</th>
+        <th class="px-4 py-3 text-left font-semibold text-gray-700">Ubicación</th>
+        <th class="px-4 py-3 text-right font-semibold text-gray-700">Precio</th>
+      </tr>
     `;
-    thead.appendChild(headerRow);
     table.appendChild(thead);
 
     const tbody = document.createElement('tbody');
     instances.forEach((instance, index) => {
-      const row = document.createElement('tr');
-      row.className = 'border-b border-gray-100 hover:bg-blue-50 transition';
-      row.innerHTML = `
-        <td class="px-4 py-3 text-gray-600">${index + 1}</td>
-        <td class="px-4 py-3 text-gray-600">${instance.latitude.toFixed(2)}</td>
-        <td class="px-4 py-3 text-gray-600">${instance.longitude.toFixed(2)}</td>
-        <td class="px-4 py-3 text-gray-600">${Math.round(instance.housing_median_age)} años</td>
-        <td class="px-4 py-3 text-gray-600">${window.getProximityLabel(instance.ocean_proximity) || 'N/A'}</td>
-        <td class="px-4 py-3 text-right font-semibold text-primary">${formatPrice(predictions[index])}</td>
-      `;
-      tbody.appendChild(row);
+      tbody.appendChild(createTableRow(index, instance, predictions[index]));
     });
     table.appendChild(tbody);
 
     return table;
-  }
+  };
 
+  // ===== FILE OPERATIONS =====
+  const downloadResults = (instances, predictions) => {
+    const csv = ['#,Latitud,Longitud,Edad,Ubicación,Precio Predicho'];
+    instances.forEach((instance, index) => {
+      csv.push(
+        `${index + 1},${instance.latitude},${instance.longitude},${instance.housing_median_age},${instance.ocean_proximity || 'N/A'},${predictions[index]}`
+      );
+    });
+
+    const blob = new Blob([csv.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `housing-predictions-${new Date().toISOString().split('T')[0]}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+
+  // ===== UI HELPERS =====
+  const showError = (message) => {
+    errorDiv.textContent = message;
+    errorDiv.classList.remove('hidden');
+  };
+
+  const hideError = () => {
+    errorDiv.classList.add('hidden');
+  };
+
+  const showResults = (count) => {
+    document.getElementById('resultCount').textContent = `${count} resultados`;
+    resultsContainer.classList.remove('hidden');
+    resultsContainer.scrollIntoView({ behavior: 'smooth' });
+  };
+
+  const hideResults = () => {
+    resultsContainer.classList.add('hidden');
+  };
+
+  const setSubmitLoading = (isLoading) => {
+    submitBtn.disabled = isLoading;
+    submitBtn.textContent = isLoading ? '⏳ Procesando...' : '🚀 Procesar Lote';
+  };
+
+  // ===== VALIDATION =====
+  const validateInstances = (instances) => {
+    const errors = [];
+    instances.forEach((instance, index) => {
+      const validationErrors = validateFeatures(instance);
+      if (validationErrors.length > 0) {
+        errors.push(`Fila ${index + 1}: ${validationErrors[0]}`);
+      }
+    });
+    return errors;
+  };
+
+  // ===== EVENT LISTENERS =====
   form?.addEventListener('submit', async (e) => {
     e.preventDefault();
-    errorDiv.classList.add('hidden');
-    submitBtn.disabled = true;
-    submitBtn.textContent = '⏳ Procesando...';
+    hideError();
+
+    setSubmitLoading(true);
 
     try {
       const instances = await getInstancesData();
-      
-      if (instances.length === 0) {
-        throw new Error('No hay datos para procesar');
-      }
 
-      if (instances.length > 1000) {
-        throw new Error('Máximo 1000 registros por lote');
-      }
+      if (instances.length === 0) throw new Error('No hay datos para procesar');
+      if (instances.length > MAX_RECORDS) throw new Error(`Máximo ${MAX_RECORDS} registros por lote`);
 
-      // Validar instancias
-      const validationErrors = [];
-      instances.forEach((instance, index) => {
-        const errors = validateFeatures(instance);
-        if (errors.length > 0) {
-          validationErrors.push(`Fila ${index + 1}: ${errors[0]}`);
-        }
-      });
-
+      const validationErrors = validateInstances(instances);
       if (validationErrors.length > 0) {
-        throw new Error(validationErrors.slice(0, 5).join('\n') + (validationErrors.length > 5 ? `\n... y ${validationErrors.length - 5} errores más` : ''));
+        const displayErrors = validationErrors.slice(0, MAX_ERROR_DISPLAY);
+        const remainingCount = validationErrors.length - MAX_ERROR_DISPLAY;
+        throw new Error(displayErrors.join('\n') + (remainingCount > 0 ? `\n... y ${remainingCount} errores más` : ''));
       }
 
-      // Hacer predicción
       const result = await housingAPI.batchPredict(instances);
-      
-      // Renderizar resultados
+
       const table = renderResults(instances, result.predictions);
-      const resultsTable = document.getElementById('resultsTable');
-      resultsTable.innerHTML = '';
-      resultsTable.appendChild(table);
+      document.getElementById('resultsTable').innerHTML = '';
+      document.getElementById('resultsTable').appendChild(table);
 
-      document.getElementById('resultCount').textContent = `${result.count} resultados`;
-      resultsContainer.classList.remove('hidden');
-      resultsContainer.scrollIntoView({ behavior: 'smooth' });
-
-      // Setup download
-      document.getElementById('downloadBtn').onclick = () => {
-        downloadResults(instances, result.predictions);
-      };
-
+      document.getElementById('downloadBtn').onclick = () => downloadResults(instances, result.predictions);
+      showResults(result.count);
     } catch (error) {
-      errorDiv.textContent = error.message;
-      errorDiv.classList.remove('hidden');
-      resultsContainer.classList.add('hidden');
+      showError(error.message);
+      hideResults();
     } finally {
-      submitBtn.disabled = false;
-      submitBtn.textContent = '🚀 Procesar Lote';
+      setSubmitLoading(false);
     }
   });
 
@@ -266,38 +302,19 @@ import { getProximityLabel } from '../utils/housing.js';
     form.reset();
     pasteData.value = '';
     fileInput.value = '';
-    resultsContainer.classList.add('hidden');
-    errorDiv.classList.add('hidden');
+    hideResults();
+    hideError();
   });
 
-  function downloadResults(instances, predictions) {
-    const csv = ['#,Latitud,Longitud,Edad,Ubicación,Precio Predicho'];
-    instances.forEach((instance, index) => {
-      csv.push(`${index + 1},${instance.latitude},${instance.longitude},${instance.housing_median_age},${instance.ocean_proximity || 'N/A'},${predictions[index]}`);
-    });
+  // ===== DRAG & DROP =====
+  const preventDefaults = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+  };
 
-    const blob = new Blob([csv.join('\n')], { type: 'text/csv;charset=utf-8;' });
-    const link = document.createElement('a');
-    const url = URL.createObjectURL(blob);
-    link.setAttribute('href', url);
-    link.setAttribute('download', `housing-predictions-${new Date().toISOString().split('T')[0]}.csv`);
-    link.style.visibility = 'hidden';
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
-  }
-
-  // Drag and drop
-  const fileInputDiv = fileInput.parentElement;
   ['dragenter', 'dragover', 'dragleave', 'drop'].forEach(eventName => {
     fileInputDiv.addEventListener(eventName, preventDefaults, false);
   });
-
-  function preventDefaults(e) {
-    e.preventDefault();
-    e.stopPropagation();
-  }
 
   ['dragenter', 'dragover'].forEach(eventName => {
     fileInputDiv.addEventListener(eventName, () => {
@@ -312,8 +329,7 @@ import { getProximityLabel } from '../utils/housing.js';
   });
 
   fileInputDiv.addEventListener('drop', (e) => {
-    const dt = e.dataTransfer;
-    const files = dt.files;
-    fileInput.files = files;
+    fileInput.files = e.dataTransfer.files;
   });
+</script>
 </script>
